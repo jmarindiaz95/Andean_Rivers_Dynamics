@@ -1,0 +1,9 @@
+# data and outputs stay on Sol scratch, never in git
+*.tif
+*.tar*
+s1_*/
+out_*/
+logs/*
+!logs/.gitkeep
+__pycache__/
+*.log

@@ -1,0 +1,14 @@
+name: s1env
+channels: [conda-forge]
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - geopandas
+  - pyogrio
+  - rasterio
+  - shapely
+  - pystac-client
+  - planetary-computer
+  - matplotlib
