@@ -14,6 +14,8 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 | `pipeline/aggregate_units.py` | all metrics for any polygon layer |
 | `slurm/` | job array for tiles, aggregation job |
 | `tiles/tiles_ucayali.*` | 141 Ucayali tiles (valley union + 5 km, 33,272 km²) |
+| `tiles/tiles_mar.*` | 76 Marañón tiles (valley union + 10 km, 18,660 km²) |
+| `tiles/tiles_hua.*` | 34 Huallaga tiles (valley union + 10 km, 7,259 km²) |
 | `pilots/` | scripts behind the Marañón M4 part 5 and Ucayali U1/U5 pilots |
 
 Imagery and outputs are not stored here (see `.gitignore`); they live on Sol scratch.
