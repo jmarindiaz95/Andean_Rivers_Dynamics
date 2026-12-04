@@ -18,10 +18,10 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 
 Imagery and outputs are not stored here (see `.gitignore`); they live on Sol scratch.
 
-## Sol quick start (user `jmarindi`)
+## Sol quick start
 ```bash
-ssh jmarindi@login.sol.rc.asu.edu
-git clone https://github.com/jmarindiaz95/Andean_Rivers_Dynamics.git
+ssh <your_user>@login.sol.rc.asu.edu
+git clone <this repository's URL>
 cd Andean_Rivers_Dynamics
 module load mamba/latest
 mamba env create -f environment.yml            # once

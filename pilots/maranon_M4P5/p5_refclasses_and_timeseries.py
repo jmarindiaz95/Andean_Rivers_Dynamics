@@ -1,10 +1,10 @@
-"""Pilot helper: reference classes from J. Marin's Landsat water masks and Sentinel-1 class time series
+"""Pilot helper: reference classes from the project's Landsat water masks and Sentinel-1 class time series
 for Maranon M4 part 5 (radar pilot, Dec 2026).
 
 Inputs (paths relative to this folder or edit below):
   pilot_M4_part5.gpkg               part 5 polygon (EPSG:32718)
   masks/MOS_MARANON_{1986,2018,2022,2026}.tif   binary water masks (1 = water, 30 m, custom TM), from
-      Shared drives/Amazon rivers/Images/JMarin/MOSAICS
+      the project's MOSAICS folder
   s1_p5/S1RTC_M4P5_<date>_o<orbit>.tif           Sentinel-1 RTC clips (band1 VV, band2 VH, int16 dB*100, nodata -32768)
 Outputs:
   p5_refclasses_20m.tif             uint8 class raster on the 20 m radar grid
