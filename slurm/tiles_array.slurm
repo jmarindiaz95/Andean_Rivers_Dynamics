@@ -1,7 +1,7 @@
 #!/bin/bash
 # One Sentinel-1 corridor tile per array task.  Submit with:  sbatch --array=1-141%20 slurm/tiles_array.slurm tiles/tiles_ucayali.gpkg   (run from the repository root)
 #SBATCH -J s1tiles
-#SBATCH -p general
+#SBATCH -p public
 #SBATCH -q public
 #SBATCH -c 8
 #SBATCH --mem=16G

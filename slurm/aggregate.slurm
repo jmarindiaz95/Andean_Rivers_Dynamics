@@ -1,7 +1,7 @@
 #!/bin/bash
 # Aggregate per-pixel tile results to any unit layer.  sbatch slurm/aggregate.slurm UNITS.shp FIELD OUTDIR   (run from the repository root)
 #SBATCH -J s1agg
-#SBATCH -p general
+#SBATCH -p public
 #SBATCH -q public
 #SBATCH -c 4
 #SBATCH --mem=64G

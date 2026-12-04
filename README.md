@@ -24,7 +24,9 @@ ssh <your_user>@login.sol.rc.asu.edu
 git clone <this repository's URL>
 cd Andean_Rivers_Dynamics
 module load mamba/latest
-mamba env create -f environment.yml            # once
+srun -p public -q public -c 4 --mem=16G -t 1:00:00 --pty bash   # environment is built on a compute node
+module load mamba/latest
+mamba env create -f environment.yml            # once, then: exit
 
 # test one tile (also checks internet access from compute nodes)
 sbatch --array=70 slurm/tiles_array.slurm tiles/tiles_ucayali.gpkg
@@ -43,7 +45,7 @@ Options: `ROOT=/scratch/$USER/other sbatch ...` changes the output root; `KEEP_R
 New river: `python3 pipeline/make_tiles.py valleys.shp RIO Marañón mar 5` → `tiles/tiles_mar.gpkg/.txt`, then the same array with that file and `--array=1-N`.
 
 ## Notes
-- Check partition/QOS (`-p general -q public`) against your Sol allocation.
+- Jobs use `-p public -q public` (shared Sol nodes, up to 7 days). Build the conda environment inside an interactive job: login nodes kill large solves.
 - If compute nodes have no internet, run the download step on a login/data-transfer node.
 - Fixed thresholds (dB): water VV < −16 & VH < −20; bare VH < −20 & VV ≥ −16; pioneer −20 ≤ VH < −15; closed vegetation VH ≥ −15. Rough water near the Andean front is under-detected; `WATER_VV` / `WATER_VH` environment variables allow a sensitivity run.
 - Metrics per unit: category areas, exposure→pioneer/closed lags, Kaplan–Meier colonization, colonization by first-year exposure, annual transitions and erodibility in a 1 km active belt (distance computed on the mosaic), eroded area per year, reworking time, reworking/stabilization ratio, exposure→erosion lag with permutation test.
