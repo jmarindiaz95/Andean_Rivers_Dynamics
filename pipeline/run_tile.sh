@@ -11,6 +11,7 @@ python3 -c "
 import geopandas as gpd, sys
 t=gpd.read_file('$TILES'); s=t[t.tile_id=='$TILE']
 assert len(s)==1, 'tile not found'
+if 'epsg' in s.columns: s=s.to_crs(int(s.epsg.iloc[0]))
 s.to_file('pilot_$TILE.gpkg')"
 # download (resumable; second pass retries failures)
 python3 "$HERE/s1_window_download.py" "$THREADS" "$TILE" > download.log 2>&1 || true

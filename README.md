@@ -7,15 +7,15 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 ## Layout
 | Path | Contents |
 |---|---|
-| `pipeline/make_tiles.py` | corridor (valley union + buffer) → fixed 20 km tiles |
+| `pipeline/make_tiles_global.py` | one non-overlapping 20 km grid for all rivers, each tile in its own UTM zone |
+| `pipeline/make_tiles.py` | single-river corridor tiles (used for the first Ucayali run) |
 | `pipeline/run_tile.sh` | one tile end to end: download → composites → classes → events |
 | `pipeline/s1_window_download.py` | Sentinel-1 RTC from Microsoft Planetary Computer (20 m, VV/VH, resumable) |
 | `pipeline/s1_window_pipeline.py` | Sentinel-1C/1D → 1A correction, monthly composites, classes, event dating |
 | `pipeline/aggregate_units.py` | all metrics for any polygon layer |
 | `slurm/` | job array for tiles, aggregation job |
-| `tiles/tiles_ucayali.*` | 141 Ucayali tiles (valley union + 5 km, 33,272 km²) |
-| `tiles/tiles_mar.*` | 76 Marañón tiles (valley union + 10 km, 18,660 km²) |
-| `tiles/tiles_hua.*` | 34 Huallaga tiles (valley union + 10 km, 7,259 km²) |
+| `tiles/tiles_all.*` | **1,861 tiles, all 16 rivers** (2.5 km download margin, 370,384 km²; UTM zones 17–22; ordered river by river, smallest first; excludes area already covered by `tiles_ucayali`) |
+| `tiles/tiles_ucayali.*` | first Ucayali run (141 tiles, EPSG:32718) |
 | `pilots/` | scripts behind the Marañón M4 part 5 and Ucayali U1/U5 pilots |
 
 Imagery and outputs are not stored here (see `.gitignore`); they live on Sol scratch.
@@ -36,6 +36,11 @@ ls /scratch/$USER/s1_tiles/*/out_*/             # classes_*.tif, events_*.tif, s
 # whole river, 20 tiles at a time
 sbatch --array=1-141%20 slurm/tiles_array.slurm tiles/tiles_ucayali.gpkg
 
+# ALL rivers (1,861 tiles, 40 at a time). If Sol caps array size (scontrol show config | grep MaxArraySize),
+# submit in chunks with OFFSET, e.g. lines 1-1000 then 1001-1861:
+sbatch -p htc -t 0-04:00 --array=1-1000%40 slurm/tiles_array.slurm tiles/tiles_all.gpkg
+OFFSET=1000 sbatch -p htc -t 0-04:00 --array=1-861%40 slurm/tiles_array.slurm tiles/tiles_all.gpkg
+
 # any unit layer, any time
 sbatch slurm/aggregate.slurm /path/to/units.shp UNIT_FIELD results_units
 
@@ -46,6 +51,7 @@ Options: `ROOT=/scratch/$USER/other sbatch ...` changes the output root; `KEEP_R
 New river: `python3 pipeline/make_tiles.py valleys.shp RIO Marañón mar 5` → `tiles/tiles_mar.gpkg/.txt`, then the same array with that file and `--array=1-N`.
 
 ## Notes
+- Tiles carry their UTM zone (`epsg` column); outputs are written in that zone. `aggregate_units.py` pools pixels across zones and works cell by cell (about 1 GB of memory whatever the unit size).
 - Jobs use `-p public -q public` (shared Sol nodes, up to 7 days). Build the conda environment inside an interactive job: login nodes kill large solves.
 - If compute nodes have no internet, run the download step on a login/data-transfer node.
 - Fixed thresholds (dB): water VV < −16 & VH < −20; bare VH < −20 & VV ≥ −16; pioneer −20 ≤ VH < −15; closed vegetation VH ≥ −15. Rough water near the Andean front is under-detected; `WATER_VV` / `WATER_VH` environment variables allow a sensitivity run.

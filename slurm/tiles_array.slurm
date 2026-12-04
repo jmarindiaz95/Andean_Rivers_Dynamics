@@ -13,6 +13,8 @@ ROOT=${ROOT:-/scratch/$USER/s1_tiles}
 KEEP_RAW=${KEEP_RAW:-1}
 module load mamba/latest
 source activate s1env
-TILE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "${TILES%.gpkg}.txt")
-echo "task $SLURM_ARRAY_TASK_ID -> $TILE"
+LINE=$((SLURM_ARRAY_TASK_ID + ${OFFSET:-0}))
+TILE=$(sed -n "${LINE}p" "${TILES%.gpkg}.txt")
+[ -z "$TILE" ] && { echo "no tile on line $LINE"; exit 0; }
+echo "task $SLURM_ARRAY_TASK_ID (line $LINE) -> $TILE"
 bash pipeline/run_tile.sh "$TILES" "$TILE" "$ROOT" 8 "$KEEP_RAW"

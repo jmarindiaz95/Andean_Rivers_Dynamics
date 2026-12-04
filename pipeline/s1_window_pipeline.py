@@ -21,7 +21,7 @@ inv = pd.read_csv(f"s1_{NAME}_inventory.csv", dtype={"date": str})
 inv = inv[inv.status.isin(["ok", "exists"])].copy()
 inv["date"] = pd.to_datetime(inv.date, format="%Y%m%d"); inv["plat"] = inv.platform.str[-2:]
 f0 = rasterio.open(inv.file.iloc[0]); prof0 = f0.profile; SH = (f0.height, f0.width)
-poly = gpd.read_file(f"pilot_{NAME}.gpkg").to_crs(32718).geometry.iloc[0]
+poly = gpd.read_file(f"pilot_{NAME}.gpkg").to_crs(f0.crs).geometry.iloc[0]
 IN = geometry_mask([poly], SH, f0.transform, invert=True)
 def load(f):
     with rasterio.open(f) as s: a = s.read().astype("float32")

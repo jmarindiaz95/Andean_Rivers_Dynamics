@@ -1,14 +1,16 @@
 """Aggregate per-pixel tile results to ANY set of units (valleys, sub-units, windows).
 Usage: python3 aggregate_units.py UNITS(.shp|.gpkg) FIELD TILEROOT OUTDIR [BELT_M=1000]
-- UNITS: polygon layer; FIELD: unit name column. Units may span several tiles; they are mosaicked on the common 20 m grid.
+- UNITS: polygon layer (any CRS); FIELD: unit name column.
 - TILEROOT/<tile>/out_<tile>/ must hold classes_oNNN_monthly.tif and events_oNNN.tif (from run_tile.sh).
-Per unit it recomputes, from pixels inside the unit only:
+  Tiles may be in different UTM zones: for each unit, tiles are mosaicked zone by zone on their own 20 m grid,
+  pixels are collected per zone and pooled; where tiles of the same zone overlap the first (alphabetical) wins.
+Per unit, from pixels inside the unit only:
   category areas; exposure->pioneer and ->closed lags; Kaplan-Meier P(colonized); colonized-within-24-months by first-year
   exposure (<=3, 3-4, 4-7, >7 months); annual dry-season transition matrix and P(-> water) per class inside the active belt
-  (pixels within BELT_M of dry-season water in any year, distance computed on the mosaic, so tile edges do not matter);
-  eroded area per year; belt-land reworking time; reworking/stabilization ratio; exposure->erosion CCF with permutation p.
+  (pixels within BELT_M of dry-season water in any year, distance computed on the zone mosaic); eroded area per year;
+  belt-land reworking time; reworking/stabilization ratio; exposure->erosion CCF with permutation p.
 Outputs OUTDIR/unit_metrics.csv and OUTDIR/km_curves.csv."""
-import sys, os, glob, json, numpy as np, pandas as pd, geopandas as gpd, rasterio
+import sys, os, glob, numpy as np, pandas as pd, geopandas as gpd, rasterio
 from rasterio.merge import merge
 from rasterio.features import geometry_mask
 from scipy import ndimage as ndi
@@ -17,34 +19,76 @@ from shapely.geometry import box
 UNITS, FIELD, ROOT, OUT = sys.argv[1:5]; BELT = float(sys.argv[5]) if len(sys.argv) > 5 else 1000.0
 os.makedirs(OUT, exist_ok=True); R = 20.0; a = R * R / 1e6
 axis = pd.period_range("2016-01", "2026-11", freq="M"); T = len(axis)
-cls_files = sorted(glob.glob(f"{ROOT}/*/out_*/classes_o*_monthly.tif")); ev_files = []
-for f in cls_files:
-    e = glob.glob(os.path.join(os.path.dirname(f), "events_o*.tif")); ev_files.append(e[0] if e else None)
-idx_tiles = gpd.GeoDataFrame(dict(cls=cls_files, ev=ev_files), geometry=[box(*rasterio.open(f).bounds) for f in cls_files], crs=rasterio.open(cls_files[0]).crs)
-units = gpd.read_file(UNITS).to_crs(idx_tiles.crs)
-def fwd(x, k):
-    c = np.vstack([np.zeros((1, x.shape[1]), np.int32), np.cumsum(x, 0, dtype=np.int32)]); t = np.arange(T)
-    return c[np.minimum(t + k, T)] - c[t]
-rows, kms = [], []
-for _, u in units.iterrows():
-    name = str(u[FIELD]); geom = u.geometry
-    hit = idx_tiles[idx_tiles.intersects(geom)]
-    if hit.empty: rows.append(dict(unit=name, note="no tiles")); continue
-    pad = BELT + 2 * R; xmin, ymin, xmax, ymax = geom.bounds
-    bounds = (np.floor((xmin - pad) / R) * R, np.floor((ymin - pad) / R) * R, np.ceil((xmax + pad) / R) * R, np.ceil((ymax + pad) / R) * R)
-    X, tr = merge(list(hit.cls), bounds=bounds, res=R, nodata=0, method="first")
-    E, _ = merge([f for f in hit.ev if f], bounds=bounds, res=R, nodata=255, method="first")
-    E[0][E[0] == 255] = 0
-    IN = geometry_mask([geom], X.shape[1:], tr, invert=True)
-    # annual dry-season classes (Jun-Nov mode), belt on the mosaic
-    A = {}
+recs = []
+for f in sorted(glob.glob(f"{ROOT}/*/out_*/classes_o*_monthly.tif")):
+    e = glob.glob(os.path.join(os.path.dirname(f), "events_o*.tif"))
+    if not e: continue
+    with rasterio.open(f) as s: recs.append(dict(cls=f, ev=e[0], crs=s.crs.to_string(), geometry=box(*s.bounds)))
+if not recs: sys.exit("no tile outputs found under " + ROOT)
+tiles = pd.DataFrame(recs)
+groups = {c: gpd.GeoDataFrame(t, geometry="geometry", crs=c) for c, t in tiles.groupby("crs")}
+units = gpd.read_file(UNITS)
+CELL = 20000.0
+def collect(g, geom):
+    """Pixels of geom from one zone's tiles, cell by cell (20 km lattice): memory stays per cell, overlapping tiles count once."""
+    hit = g[g.intersects(geom)]
+    if hit.empty: return None
+    cells = sorted({(cx, cy) for b in hit.geometry.bounds.values
+                    for cx in np.arange(np.floor(b[0] / CELL) * CELL, b[2], CELL)
+                    for cy in np.arange(np.floor(b[1] / CELL) * CELL, b[3], CELL)})
+    out = []
+    for cx, cy in cells:
+        core = box(cx, cy, cx + CELL, cy + CELL).intersection(geom)
+        if core.is_empty: continue
+        r_ = collect_cell(g, geom, core.bounds)
+        if r_ is not None: out.append(r_)
+    if not out: return None
+    res_ = {k: np.concatenate([o[k] for o in out]) for k in ["cat", "exp", "pio", "clo", "ero", "dur"]}
+    res_.update(M=sum(o["M"] for o in out), belt=sum(o["belt"] for o in out), belt_land=sum(o["belt_land"] for o in out),
+                n_in=sum(o["n_in"] for o in out), n_tiles=len(hit))
+    return res_
+def collect_cell(g, geom, cb):
+    pad = BELT + 2 * R
+    bounds = (np.floor((cb[0] - pad) / R) * R, np.floor((cb[1] - pad) / R) * R, np.ceil((cb[2] + pad) / R) * R, np.ceil((cb[3] + pad) / R) * R)
+    near = g[g.intersects(box(*bounds))]
+    if near.empty: return None
+    X, tr = merge(list(near.cls), bounds=bounds, res=R, nodata=0, method="first")
+    E, _ = merge(list(near.ev), bounds=bounds, res=R, nodata=255, method="first"); E[0][E[0] == 255] = 0
+    rows_, cols_ = np.indices(X.shape[1:]); xc = tr.c + (cols_ + .5) * R; yc = tr.f - (rows_ + .5) * R
+    COREM = (xc >= cb[0]) & (xc < cb[2]) & (yc >= cb[1]) & (yc < cb[3])
+    IN = geometry_mask([geom], X.shape[1:], tr, invert=True) & COREM
+    if not IN.any(): return None
+    A = []
     for y in range(2016, 2027):
         sel = np.flatnonzero((axis.year == y) & (axis.month >= 6) & (axis.month <= 11))
-        cnt = np.stack([(X[sel] == k).sum(0) for k in range(1, 5)]); m = cnt.argmax(0) + 1; m[cnt.sum(0) == 0] = 0; A[y] = m
-    wat = np.any([A[y] == 1 for y in A], 0); belt = (ndi.distance_transform_edt(~wat) * R <= BELT) & IN
-    cat, exp_, pio, clo, ero = (E[i][IN] for i in range(5)); valid = X[:, IN].any(0)
-    cat = np.where(valid, cat, 0)
-    r = dict(unit=name, area_km2=round(float(IN.sum() * a), 1), n_tiles=len(hit), belt_km2=round(float(belt.sum() * a), 1))
+        cnt = np.stack([(X[sel] == k).sum(0) for k in range(1, 5)]); m = cnt.argmax(0) + 1; m[cnt.sum(0) == 0] = 0; A.append(m)
+    A = np.stack(A)
+    belt_full = ndi.distance_transform_edt(~(A == 1).any(0)) * R <= BELT
+    belt = belt_full & IN
+    M = np.zeros((4, 4))
+    for i in range(10):
+        p, q = A[i][belt], A[i + 1][belt]; ok = (p > 0) & (q > 0)
+        M += np.histogram2d(p[ok], q[ok], bins=[np.arange(.5, 5), np.arange(.5, 5)])[0]
+    valid = X[:, IN].any(0)
+    cat = np.where(valid, E[0][IN], 0); exp_, pio, clo, ero = (E[i][IN] for i in range(1, 5))
+    e = exp_ < 255; Xe = X[:, IN][:, e]; dur = np.full(e.sum(), np.nan)
+    for j, t0 in enumerate(exp_[e].astype(int)):
+        w = Xe[t0:t0 + 12, j]; w = w[w > 0]
+        if w.size >= 6: dur[j] = (w >= 2).mean() * 12
+    return dict(cat=cat, exp=exp_, pio=pio, clo=clo, ero=ero, dur=dur, M=M, belt=int(belt.sum()),
+                belt_land=int((belt[IN] & (cat != 1) & (cat > 0)).sum()), n_in=int(IN.sum()))
+rows, kms = [], []
+for _, u in units.iterrows():
+    name = str(u[FIELD]); parts = []
+    for c, g in groups.items():
+        geom = gpd.GeoSeries([u.geometry], crs=units.crs).to_crs(c).iloc[0]
+        r_ = collect(g, geom)
+        if r_ is not None: parts.append(r_)
+    if not parts: rows.append(dict(unit=name, note="no tiles")); continue
+    cat, exp_, pio, clo, ero, dur = (np.concatenate([p[k] for p in parts]) for k in ["cat", "exp", "pio", "clo", "ero", "dur"])
+    M = sum(p["M"] for p in parts)
+    r = dict(unit=name, area_km2=round(sum(p["n_in"] for p in parts) * a, 1), n_tiles=sum(p["n_tiles"] for p in parts),
+             n_zones=len(parts), belt_km2=round(sum(p["belt"] for p in parts) * a, 1))
     for i, k in enumerate(["stable_water", "stable_veg", "colonized", "eroded", "other_active"], 1): r[f"{k}_km2"] = round(float((cat == i).sum() * a), 2)
     m = (exp_ < 255) & (pio < 255) & (pio >= exp_); m2 = m & (clo < 255) & (clo >= pio); m3 = (exp_ < 255) & (clo < 255) & (clo >= exp_)
     r["median_months_exposure_to_pioneer"] = float(np.median(pio[m].astype(int) - exp_[m])) if m.sum() else np.nan
@@ -57,23 +101,16 @@ for _, u in units.iterrows():
     kms.append(pd.Series(P, name=name)); r["P_colonized_24m"] = round(P[24], 3); r["P_colonized_60m"] = round(P[60], 3)
     r["exposed_km2"] = round(float(e.sum() * a), 2)
     if e.sum() > 100:
-        Xin = X[:, IN][:, e]; dur = np.full(e.sum(), np.nan)
-        for j, t0 in enumerate(exp_[e].astype(int)):
-            w = Xin[t0:t0 + 12, j]; w = w[w > 0]
-            if w.size >= 6: dur[j] = (w >= 2).mean() * 12
-        mm = evn & np.isfinite(dur); r["spearman_exposure_vs_lag"] = round(float(spearmanr(dur[mm], t_ev[mm]).statistic), 2) if mm.sum() > 30 else np.nan
+        mm = evn & np.isfinite(dur)
+        r["spearman_exposure_vs_lag"] = round(float(spearmanr(dur[mm], t_ev[mm]).statistic), 2) if mm.sum() > 30 else np.nan
         fu = (T - 1 - exp_[e]) >= 24; ok = np.isfinite(dur) & fu; c24 = evn & (t_ev <= 24)
-        for lab, lo, hi in [("le3", 0, 3), ("3to4", 3, 4), ("4to7", 4, 7), ("gt7", 7, 12.01)]:
-            sel = ok & (dur > lo if lo else dur >= 0) & (dur <= hi); r[f"colonized24_exposure_{lab}"] = round(float(c24[sel].mean()), 3) if sel.sum() >= 50 else np.nan
-    M = np.zeros((4, 4))
-    for y in range(2016, 2026):
-        p, q = A[y][belt], A[y + 1][belt]; ok = (p > 0) & (q > 0)
-        M += np.histogram2d(p[ok], q[ok], bins=[np.arange(.5, 5), np.arange(.5, 5)])[0]
+        for lab, lo, hi in [("le3", -1, 3), ("3to4", 3, 4), ("4to7", 4, 7), ("gt7", 7, 12.01)]:
+            sel = ok & (dur > lo) & (dur <= hi); r[f"colonized24_exposure_{lab}"] = round(float(c24[sel].mean()), 3) if sel.sum() >= 50 else np.nan
     Pm = M / np.maximum(M.sum(1, keepdims=True), 1)
     for i, k in enumerate(["bare", "pioneer", "closed"], 1): r[f"P_to_water_{k}"] = round(float(Pm[i, 0]), 4)
     er = pd.Series(np.bincount(ero[ero < 255], minlength=T)[:T] * a, index=axis); yr = er.groupby(er.index.year).sum().loc[2017:2024]
     r["erosion_km2_per_yr"] = round(float(yr.mean()), 3)
-    belt_land = belt[IN] & (cat != 1) & (cat > 0); r["belt_land_km2"] = round(float(belt_land.sum() * a), 1)
+    r["belt_land_km2"] = round(sum(p["belt_land"] for p in parts) * a, 1)
     r["reworking_years"] = round(r["belt_land_km2"] / r["erosion_km2_per_yr"], 1) if r["erosion_km2_per_yr"] > 0 else np.nan
     r["ratio_reworking_to_stabilization"] = round(r["reworking_years"] / (stab / 12), 1) if np.isfinite(stab) and stab > 0 and np.isfinite(r["reworking_years"]) else np.nan
     xs = pd.Series(np.bincount(exp_[exp_ < 255], minlength=T)[:T] * a, index=axis)
