@@ -13,7 +13,10 @@
 set -euo pipefail
 UNITS=$1; FIELD=$2; RFIELD=$3; OUT=$4
 module load mamba/latest
-source activate s1env
+source activate s1env || true
+# use the environment's Python directly (activation can silently fail in batch jobs)
+export PATH="${S1ENV:-$HOME/.conda/envs/s1env}/bin:$PATH"
+python3 -c "import geopandas, rasterio, pystac_client" || { echo "s1env not found: set S1ENV=/path/to/env"; exit 1; }
 RIVER=$(python3 -c "
 import geopandas as gpd; r=sorted(gpd.read_file('$UNITS')['$RFIELD'].dropna().astype(str).unique())
 i=$SLURM_ARRAY_TASK_ID-1; print(r[i] if i < len(r) else '')")

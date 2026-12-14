@@ -14,7 +14,10 @@ TILES=${1:-tiles/tiles_ucayali.gpkg}
 ROOT=${ROOT:-/scratch/$USER/s1_tiles}
 KEEP_RAW=${KEEP_RAW:-1}
 module load mamba/latest
-source activate s1env
+source activate s1env || true
+# use the environment's Python directly (activation can silently fail in batch jobs)
+export PATH="${S1ENV:-$HOME/.conda/envs/s1env}/bin:$PATH"
+python3 -c "import geopandas, rasterio, pystac_client" || { echo "s1env not found: set S1ENV=/path/to/env"; exit 1; }
 LINE=$((SLURM_ARRAY_TASK_ID + ${OFFSET:-0}))
 TILE=$(sed -n "${LINE}p" "${TILE_LIST:-${TILES%.gpkg}.txt}")
 [ -z "$TILE" ] && { echo "no tile on line $LINE"; exit 0; }
