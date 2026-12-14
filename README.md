@@ -12,7 +12,8 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 | `pipeline/run_tile.sh` | one tile end to end: download → composites → classes → events |
 | `pipeline/s1_window_download.py` | Sentinel-1 RTC from Microsoft Planetary Computer (20 m, VV/VH, resumable) |
 | `pipeline/s1_window_pipeline.py` | Sentinel-1C/1D → 1A correction, monthly composites, classes, event dating |
-| `pipeline/check_tiles.py` | quality check of all tiles before aggregation (missing, errors, months of data) |
+| `pipeline/check_tiles.py` | quality check of all tiles before aggregation (missing, errors, months of data, tiles needing the Sentinel-1C correction) |
+| `pipeline/pooled_correction.py` | Sentinel-1C/1D → 1A mapping pooled from many tiles, for tiles without own 1A/1C pairs |
 | `pipeline/aggregate_units.py` | all metrics for any polygon layer (`UNIT_FILTER=field=value` for a subset) |
 | `slurm/` | job array for tiles; aggregation for one layer (`aggregate.slurm`) or one river per task (`aggregate_by_river.slurm`) |
 | `tiles/tiles_all.*` | **1,861 tiles, all 16 rivers** (2.5 km download margin, 370,384 km²; UTM zones 17–22; ordered river by river, smallest first; excludes area already covered by `tiles_ucayali`) |
@@ -45,6 +46,12 @@ OFFSET=1000 sbatch -p htc -t 0-04:00 --array=1-861%40 slurm/tiles_array.slurm ti
 # after the downloads: quality check (seconds, fine on the login node)
 python3 pipeline/check_tiles.py /scratch/$USER/s1_tiles tiles/tiles_all.txt tiles/tiles_ucayali.txt
 
+# tiles with Sentinel-1C data but no own correction pairs: pooled correction, then reprocess from raw clips (no download)
+srun -p htc -q public -c 2 --mem=16G -t 2:00:00 python3 pipeline/pooled_correction.py /scratch/$USER/s1_tiles /scratch/$USER/s1_tiles/pooled_1C.npz 80
+L=/scratch/$USER/s1_tiles/tiles_need_1C_correction.txt; N=$(wc -l < $L)
+FORCE=1 POOLED_CORRECTION=/scratch/$USER/s1_tiles/pooled_1C.npz REBUILD_FROM=202504 TILE_LIST=$L \
+  sbatch -p htc -t 0-02:00 --array=1-$N%40 slurm/tiles_array.slurm tiles/tiles_all.gpkg
+
 # any unit layer, one river per task
 sbatch --array=1-16 slurm/aggregate_by_river.slurm /scratch/$USER/units/valleys.shp UNIT_ID river results_valleys
 
@@ -58,6 +65,7 @@ Options: `ROOT=/scratch/$USER/other sbatch ...` changes the output root; `KEEP_R
 New river: `python3 pipeline/make_tiles.py valleys.shp RIO Marañón mar 5` → `tiles/tiles_mar.gpkg/.txt`, then the same array with that file and `--array=1-N`.
 
 ## Notes
+- Sentinel-1C reads ~2 dB darker than 1A over water (sensor noise floor). Each tile fits its own quantile mapping from same-orbit 1A/1C pairs; tiles without pairs use the pooled mapping (tested: results match a tile's own fit within 0.2 km² and 0.005 in colonization probability).
 - Tiles carry their UTM zone (`epsg` column); outputs are written in that zone. `aggregate_units.py` pools pixels across zones and works cell by cell (about 1 GB of memory whatever the unit size).
 - Jobs use `-p public -q public` (shared Sol nodes, up to 7 days). Build the conda environment inside an interactive job: login nodes kill large solves.
 - If compute nodes have no internet, run the download step on a login/data-transfer node.

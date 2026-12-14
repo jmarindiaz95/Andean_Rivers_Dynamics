@@ -1,5 +1,7 @@
 #!/bin/bash
-# One Sentinel-1 corridor tile per array task.  Submit with:  sbatch --array=1-141%20 slurm/tiles_array.slurm tiles/tiles_ucayali.gpkg   (run from the repository root)
+# One Sentinel-1 corridor tile per array task. TILE_LIST=file.txt runs a subset (ids from TILES).
+# Reprocess finished tiles from raw clips: FORCE=1 POOLED_CORRECTION=... REBUILD_FROM=202504 TILE_LIST=... sbatch ...
+# Submit with:  sbatch --array=1-141%20 slurm/tiles_array.slurm tiles/tiles_ucayali.gpkg   (run from the repository root)
 #SBATCH -J s1tiles
 #SBATCH -p public
 #SBATCH -q public
@@ -14,7 +16,7 @@ KEEP_RAW=${KEEP_RAW:-1}
 module load mamba/latest
 source activate s1env
 LINE=$((SLURM_ARRAY_TASK_ID + ${OFFSET:-0}))
-TILE=$(sed -n "${LINE}p" "${TILES%.gpkg}.txt")
+TILE=$(sed -n "${LINE}p" "${TILE_LIST:-${TILES%.gpkg}.txt}")
 [ -z "$TILE" ] && { echo "no tile on line $LINE"; exit 0; }
 echo "task $SLURM_ARRAY_TASK_ID (line $LINE) -> $TILE"
 bash pipeline/run_tile.sh "$TILES" "$TILE" "$ROOT" 8 "$KEEP_RAW"

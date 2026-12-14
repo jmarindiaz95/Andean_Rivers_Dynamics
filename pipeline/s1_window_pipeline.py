@@ -45,8 +45,20 @@ for p in ["1C", "1D"]:
             xs[b].append(c[b].ravel()[ok]); ys[b].append(a[b].ravel()[ok])
     fit[p] = {b: (np.percentile(np.concatenate(xs[b]), Q), np.percentile(np.concatenate(ys[b]), Q)) for b in (0, 1)}
     fit[p]["n"] = len(best[1]); fit[p]["orbit"] = int(best[0])
-if "1D" in fit and fit["1D"]["n"] < 3 and "1C" in fit: fit["1D"] = {**fit["1C"], "n": fit["1D"]["n"], "note": "1C mapping"}
-res["correction_pairs"] = {k: (v["n"], v["orbit"]) for k, v in fit.items()}
+# tiles without enough own pairs use the pooled (multi-tile) mapping, if one is given: POOLED_CORRECTION=path.npz
+POOL = os.environ.get("POOLED_CORRECTION"); MINP = int(os.environ.get("MIN_PAIRS", 5)); src = {}
+has = {p: bool((inv.plat == p).any()) for p in ["1C", "1D"]}
+if POOL and os.path.exists(POOL):
+    pz = np.load(POOL)
+    for p in ["1C", "1D"]:
+        if has[p] and (p not in fit or fit[p]["n"] < MINP) and f"{p}_0_qx" in pz.files:
+            fit[p] = {b: (pz[f"{p}_{b}_qx"], pz[f"{p}_{b}_qy"]) for b in (0, 1)}; fit[p]["n"] = 0; fit[p]["orbit"] = -1; src[p] = "pooled"
+if "1D" in fit and src.get("1D") != "pooled" and fit["1D"]["n"] < 3 and "1C" in fit:
+    fit["1D"] = {**fit["1C"], "n": fit["1D"]["n"], "note": "1C mapping"}; src["1D"] = "1C mapping"
+for p in ["1C", "1D"]: src.setdefault(p, "own" if p in fit else ("MISSING" if has[p] else "not needed"))
+res["correction_pairs"] = {k: (v["n"], v["orbit"]) for k, v in fit.items()}; res["correction_source"] = src
+np.savez(f"{CO}/correction_fit.npz", **{f"{p}_{b}_{k}": fit[p][b][i] for p in fit for b in (0, 1) for i, k in enumerate(["qx", "qy"])},
+         **{f"{p}_n": fit[p]["n"] for p in fit})
 def correct(a, p):
     if p not in fit: return a
     for b in (0, 1):
@@ -59,11 +71,12 @@ months_by_orbit = inv.groupby("orbit").ym.nunique(); MAIN = int(months_by_orbit.
 res["months_by_orbit"] = months_by_orbit.to_dict(); res["main_orbit"] = MAIN
 axis = pd.period_range("2016-01", "2026-11", freq="M"); T = len(axis); AX = list(axis.strftime("%Y%m"))
 S = np.full((T, 2) + SH, np.nan, np.float16)
+REB = os.environ.get("REBUILD_FROM", "")   # e.g. 202504: recompute composites from that month on (after a correction change)
 for orb, go in inv.groupby("orbit"):
     os.makedirs(f"{CO}/monthly_o{orb:03d}", exist_ok=True)
     for ym, g in go.groupby("ym"):
         cf = f"{CO}/monthly_o{orb:03d}/S1_{NAME}_o{orb:03d}_{ym}.tif"
-        if os.path.exists(cf):
+        if os.path.exists(cf) and not (REB and ym >= REB):
             if orb == MAIN and ym in AX:
                 c_ = rasterio.open(cf).read([1, 2]).astype("float32"); c_[c_ == ND] = np.nan; S[AX.index(ym)] = c_ / 100
             continue
