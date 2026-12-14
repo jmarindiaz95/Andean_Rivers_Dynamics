@@ -36,15 +36,18 @@ for p in ["1C", "1D"]:
                  if len(A) and (A.date - r.date).abs().min() <= pd.Timedelta(days=6)]
         if best is None or len(pairs) > len(best[1]): best = (orb, pairs)
     if not best or not best[1]: continue
-    xs = {0: [], 1: []}; ys = {0: [], 1: []}
+    xs = {0: [], 1: []}; ys = {0: [], 1: []}; used = 0
     for fa, fc in best[1]:
         a = load(fa); c = load(fc)
+        oks = [np.flatnonzero((np.isfinite(a[b]) & np.isfinite(c[b])).ravel()) for b in (0, 1)]
+        if min(o.size for o in oks) < 1000: continue          # pair images cover different parts of the tile
+        used += 1
         for b in (0, 1):
-            ok = np.flatnonzero((np.isfinite(a[b]) & np.isfinite(c[b])).ravel())
-            ok = rng.choice(ok, min(150000, ok.size), replace=False)
+            ok = rng.choice(oks[b], min(150000, oks[b].size), replace=False)
             xs[b].append(c[b].ravel()[ok]); ys[b].append(a[b].ravel()[ok])
+    if used == 0 or min(sum(x.size for x in xs[b]) for b in (0, 1)) < 10000: continue   # too little overlap: no own fit
     fit[p] = {b: (np.percentile(np.concatenate(xs[b]), Q), np.percentile(np.concatenate(ys[b]), Q)) for b in (0, 1)}
-    fit[p]["n"] = len(best[1]); fit[p]["orbit"] = int(best[0])
+    fit[p]["n"] = used; fit[p]["orbit"] = int(best[0])
 # tiles without enough own pairs use the pooled (multi-tile) mapping, if one is given: POOLED_CORRECTION=path.npz
 POOL = os.environ.get("POOLED_CORRECTION"); MINP = int(os.environ.get("MIN_PAIRS", 5)); src = {}
 has = {p: bool((inv.plat == p).any()) for p in ["1C", "1D"]}
