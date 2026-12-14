@@ -12,8 +12,9 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 | `pipeline/run_tile.sh` | one tile end to end: download → composites → classes → events |
 | `pipeline/s1_window_download.py` | Sentinel-1 RTC from Microsoft Planetary Computer (20 m, VV/VH, resumable) |
 | `pipeline/s1_window_pipeline.py` | Sentinel-1C/1D → 1A correction, monthly composites, classes, event dating |
-| `pipeline/aggregate_units.py` | all metrics for any polygon layer |
-| `slurm/` | job array for tiles, aggregation job |
+| `pipeline/check_tiles.py` | quality check of all tiles before aggregation (missing, errors, months of data) |
+| `pipeline/aggregate_units.py` | all metrics for any polygon layer (`UNIT_FILTER=field=value` for a subset) |
+| `slurm/` | job array for tiles; aggregation for one layer (`aggregate.slurm`) or one river per task (`aggregate_by_river.slurm`) |
 | `tiles/tiles_all.*` | **1,861 tiles, all 16 rivers** (2.5 km download margin, 370,384 km²; UTM zones 17–22; ordered river by river, smallest first; excludes area already covered by `tiles_ucayali`) |
 | `tiles/tiles_ucayali.*` | first Ucayali run (141 tiles, EPSG:32718) |
 | `pilots/` | scripts behind the Marañón M4 part 5 and Ucayali U1/U5 pilots |
@@ -40,6 +41,12 @@ sbatch --array=1-141%20 slurm/tiles_array.slurm tiles/tiles_ucayali.gpkg
 # submit in chunks with OFFSET, e.g. lines 1-1000 then 1001-1861:
 sbatch -p htc -t 0-04:00 --array=1-1000%40 slurm/tiles_array.slurm tiles/tiles_all.gpkg
 OFFSET=1000 sbatch -p htc -t 0-04:00 --array=1-861%40 slurm/tiles_array.slurm tiles/tiles_all.gpkg
+
+# after the downloads: quality check (seconds, fine on the login node)
+python3 pipeline/check_tiles.py /scratch/$USER/s1_tiles tiles/tiles_all.txt tiles/tiles_ucayali.txt
+
+# any unit layer, one river per task
+sbatch --array=1-16 slurm/aggregate_by_river.slurm /scratch/$USER/units/valleys.shp UNIT_ID river results_valleys
 
 # any unit layer, any time
 sbatch slurm/aggregate.slurm /path/to/units.shp UNIT_FIELD results_units

@@ -28,6 +28,9 @@ if not recs: sys.exit("no tile outputs found under " + ROOT)
 tiles = pd.DataFrame(recs)
 groups = {c: gpd.GeoDataFrame(t, geometry="geometry", crs=c) for c, t in tiles.groupby("crs")}
 units = gpd.read_file(UNITS)
+if os.environ.get("UNIT_FILTER"):   # e.g. UNIT_FILTER="river=Amazon": aggregate only those units (one river per job)
+    fk, fv = os.environ["UNIT_FILTER"].split("=", 1); units = units[units[fk].astype(str) == fv]
+    print(f"{len(units)} units with {fk} = {fv}")
 CELL = 20000.0
 def collect(g, geom):
     """Pixels of geom from one zone's tiles, cell by cell (20 km lattice): memory stays per cell, overlapping tiles count once."""
