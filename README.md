@@ -16,6 +16,8 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 | `pipeline/pooled_correction.py` | Sentinel-1C/1D → 1A mapping pooled from many tiles, for tiles without own 1A/1C pairs |
 | `pipeline/glofas_download.py` | GloFAS v5 daily discharge 2015–2026 over all corridors (one file per month; needs `~/.cdsapirc`) |
 | `pipeline/glofas_units.py` | daily/monthly discharge and hydrological metrics per unit (main-channel cell = highest mean discharge in the unit) |
+| `pipeline/make_segments.py` | unit-free units: fixed 20 km along-valley segments per river (valley axis = smoothed centerline; km 0 = upstream) |
+| `pipeline/dem_tile.py` | Copernicus DEM GLO-30 on each tile's 20 m radar grid |
 | `pipeline/aggregate_units.py` | all metrics for any polygon layer (`UNIT_FILTER=field=value` for a subset) |
 | `slurm/` | job array for tiles; aggregation for one layer (`aggregate.slurm`) or one river per task (`aggregate_by_river.slurm`) |
 | `tiles/tiles_all.*` | **1,861 tiles, all 16 rivers** (2.5 km download margin, 370,384 km²; UTM zones 17–22; ordered river by river, smallest first; excludes area already covered by `tiles_ucayali`) |
@@ -61,6 +63,10 @@ sbatch --array=1-16 slurm/aggregate_by_river.slurm /scratch/$USER/units/valleys.
 pip install xarray netCDF4 dask cdsapi        # once, in s1env
 sbatch slurm/glofas.slurm                     # resubmit if it times out; finished months are skipped
 python3 pipeline/glofas_units.py /scratch/$USER/ancillary/glofas UNITS.gpkg UNIT_FIELD results_hydro
+
+# elevation (Copernicus DEM) on every tile
+cat tiles/tiles_all.txt tiles/tiles_ucayali.txt > /scratch/$USER/s1_tiles/all_tile_ids.txt
+N=$(wc -l < /scratch/$USER/s1_tiles/all_tile_ids.txt); sbatch --array=1-$N%60 slurm/dem_array.slurm
 
 # any unit layer, any time
 sbatch slurm/aggregate.slurm /path/to/units.shp UNIT_FIELD results_units
