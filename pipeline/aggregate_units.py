@@ -9,6 +9,7 @@ Per unit, from pixels inside the unit only:
   exposure (<=3, 3-4, 4-7, >7 months); annual dry-season transition matrix and P(-> water) per class inside the active belt
   (pixels within BELT_M of dry-season water in any year, distance computed on the zone mosaic); eroded area per year;
   belt-land reworking time; reworking/stabilization ratio; exposure->erosion CCF with permutation p.
+Columns unit_km2 (polygon area), area_km2 (area with radar data) and coverage (their ratio) flag units only partly inside the tiles.
 Outputs OUTDIR/unit_metrics.csv and OUTDIR/km_curves.csv."""
 import sys, os, glob, numpy as np, pandas as pd, geopandas as gpd, rasterio
 from rasterio.merge import merge
@@ -48,7 +49,7 @@ def collect(g, geom):
     if not out: return None
     res_ = {k: np.concatenate([o[k] for o in out]) for k in ["cat", "exp", "pio", "clo", "ero", "dur"]}
     res_.update(M=sum(o["M"] for o in out), belt=sum(o["belt"] for o in out), belt_land=sum(o["belt_land"] for o in out),
-                n_in=sum(o["n_in"] for o in out), n_tiles=len(hit))
+                n_in=sum(o["n_in"] for o in out), n_valid=sum(o["n_valid"] for o in out), n_tiles=len(hit))
     return res_
 def collect_cell(g, geom, cb):
     pad = BELT + 2 * R
@@ -79,7 +80,7 @@ def collect_cell(g, geom, cb):
         w = Xe[t0:t0 + 12, j]; w = w[w > 0]
         if w.size >= 6: dur[j] = (w >= 2).mean() * 12
     return dict(cat=cat, exp=exp_, pio=pio, clo=clo, ero=ero, dur=dur, M=M, belt=int(belt.sum()),
-                belt_land=int((belt[IN] & (cat != 1) & (cat > 0)).sum()), n_in=int(IN.sum()))
+                belt_land=int((belt[IN] & (cat != 1) & (cat > 0)).sum()), n_in=int(IN.sum()), n_valid=int(valid.sum()))
 rows, kms = [], []
 for _, u in units.iterrows():
     name = str(u[FIELD]); parts = []
@@ -90,7 +91,9 @@ for _, u in units.iterrows():
     if not parts: rows.append(dict(unit=name, note="no tiles")); continue
     cat, exp_, pio, clo, ero, dur = (np.concatenate([p[k] for p in parts]) for k in ["cat", "exp", "pio", "clo", "ero", "dur"])
     M = sum(p["M"] for p in parts)
-    r = dict(unit=name, area_km2=round(sum(p["n_in"] for p in parts) * a, 1), n_tiles=sum(p["n_tiles"] for p in parts),
+    n_unit = int(round(gpd.GeoSeries([u.geometry], crs=units.crs).to_crs(6933).area.iloc[0] / (R * R)))   # equal-area pixel count
+    r = dict(unit=name, unit_km2=round(n_unit * a, 1), area_km2=round(sum(p["n_valid"] for p in parts) * a, 1),
+             coverage=round(sum(p["n_valid"] for p in parts) / max(n_unit, 1), 3), n_tiles=sum(p["n_tiles"] for p in parts),
              n_zones=len(parts), belt_km2=round(sum(p["belt"] for p in parts) * a, 1))
     for i, k in enumerate(["stable_water", "stable_veg", "colonized", "eroded", "other_active"], 1): r[f"{k}_km2"] = round(float((cat == i).sum() * a), 2)
     m = (exp_ < 255) & (pio < 255) & (pio >= exp_); m2 = m & (clo < 255) & (clo >= pio); m3 = (exp_ < 255) & (clo < 255) & (clo >= exp_)
