@@ -14,6 +14,8 @@ Design rule: everything is computed **per pixel on a fixed 20 m grid along a riv
 | `pipeline/s1_window_pipeline.py` | Sentinel-1C/1D → 1A correction, monthly composites, classes, event dating |
 | `pipeline/check_tiles.py` | quality check of all tiles before aggregation (missing, errors, months of data, tiles needing the Sentinel-1C correction) |
 | `pipeline/pooled_correction.py` | Sentinel-1C/1D → 1A mapping pooled from many tiles, for tiles without own 1A/1C pairs |
+| `pipeline/glofas_download.py` | GloFAS v5 daily discharge 2015–2026 over all corridors (one file per month; needs `~/.cdsapirc`) |
+| `pipeline/glofas_units.py` | daily/monthly discharge and hydrological metrics per unit (main-channel cell = highest mean discharge in the unit) |
 | `pipeline/aggregate_units.py` | all metrics for any polygon layer (`UNIT_FILTER=field=value` for a subset) |
 | `slurm/` | job array for tiles; aggregation for one layer (`aggregate.slurm`) or one river per task (`aggregate_by_river.slurm`) |
 | `tiles/tiles_all.*` | **1,861 tiles, all 16 rivers** (2.5 km download margin, 370,384 km²; UTM zones 17–22; ordered river by river, smallest first; excludes area already covered by `tiles_ucayali`) |
@@ -54,6 +56,11 @@ FORCE=1 POOLED_CORRECTION=/scratch/$USER/s1_tiles/pooled_1C.npz REBUILD_FROM=202
 
 # any unit layer, one river per task
 sbatch --array=1-16 slurm/aggregate_by_river.slurm /scratch/$USER/units/valleys.shp UNIT_ID river results_valleys
+
+# river discharge (GloFAS): download once for the whole region, then extract for any unit layer
+pip install xarray netCDF4 dask cdsapi        # once, in s1env
+sbatch slurm/glofas.slurm                     # resubmit if it times out; finished months are skipped
+python3 pipeline/glofas_units.py /scratch/$USER/ancillary/glofas UNITS.gpkg UNIT_FIELD results_hydro
 
 # any unit layer, any time
 sbatch slurm/aggregate.slurm /path/to/units.shp UNIT_FIELD results_units

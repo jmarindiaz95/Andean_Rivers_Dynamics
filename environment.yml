@@ -12,3 +12,7 @@ dependencies:
   - pystac-client
   - planetary-computer
   - matplotlib
+  - xarray
+  - netcdf4
+  - dask
+  - cdsapi
